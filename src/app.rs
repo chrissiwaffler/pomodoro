@@ -185,8 +185,7 @@ fn step(panel: &mut Panel, facts: &Facts, now: Instant, cx: &mut Context<Panel>)
                 s.ptr_x = at.0;
                 s.ptr_y = at.1;
             }
-            let local_x = at.0 - origin.0;
-            let local_y = origin.1 + H - at.1;
+            let (local_x, local_y) = state::scene_from_screen(origin.0, origin.1, at.0, at.1);
             let (nx, ny, sx, sy, mx, my) =
                 drag_step(origin.0, origin.1, local_x, local_y, s.ptr_x, s.ptr_y);
             if mx.abs() > 0.5 || my.abs() > 0.5 {

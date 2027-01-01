@@ -307,6 +307,18 @@ pub fn pointer_inside(mx: f32, my: f32, ox: f32, oy: f32, w: f32, h: f32) -> boo
     mx >= ox && mx <= ox + w && my >= oy && my <= oy + h
 }
 
+/// The scene-space (window-relative) pointer that [`drag_step`] expects, from the pointer and the
+/// panel's origin in Cocoa screen points.
+///
+/// This is the inverse of what `drag_step` undoes, and it has to stay that way: that function
+/// rebuilds the pointer as `origin + scene_x` across and `origin_y - scene_y` up, so the two
+/// coordinates here are `pointer - origin` and `origin - pointer`. Passing a y measured down from
+/// the window's top edge instead made every first drag frame report a jump of a whole panel
+/// height, which is exactly the "it leaps down when I click it" bug.
+pub fn scene_from_screen(origin_x: f32, origin_y: f32, px: f32, py: f32) -> (f32, f32) {
+    (px - origin_x, origin_y - py)
+}
+
 /// One drag frame in screen space.
 ///
 /// Drag events carry window-relative coordinates, and the coordinate frame travels with the
@@ -590,6 +602,45 @@ mod tests {
         assert!(pointer_inside(1710.0, 245.0, 1466.0, 51.0, 244.0, 194.0)); // opposite corner
         assert!(!pointer_inside(1400.0, 140.0, 1466.0, 51.0, 244.0, 194.0)); // left of it
         assert!(!pointer_inside(1580.0, 300.0, 1466.0, 51.0, 244.0, 194.0)); // above it
+    }
+
+    #[test]
+    fn a_click_that_does_not_move_moves_the_panel_by_nothing() {
+        // The bug this pins: the scene point was measured down from the panel's top edge instead
+        // of up from its origin, so the very first frame of every press reported a travel of one
+        // panel height — clicking the panel made it leap down the screen.
+        let (ox, oy) = (1466.0, 872.0);
+        let (px, py) = (1580.0, 900.0); // a point inside the panel
+        let (sx, sy) = scene_from_screen(ox, oy, px, py);
+        let (nx, ny, back_x, back_y, mx, my) = drag_step(ox, oy, sx, sy, px, py);
+        assert_eq!((mx, my), (0.0, 0.0), "a press alone must not move the panel");
+        assert_eq!((nx, ny), (ox, oy));
+        // It is the inverse of drag_step: the pointer comes back exactly.
+        assert_eq!((back_x, back_y), (px, py));
+    }
+
+    #[test]
+    fn a_press_then_a_move_then_the_window_catching_up_is_one_to_one() {
+        let (ox, oy) = (1466.0, 872.0);
+        let (p0x, p0y) = (1580.0, 900.0);
+
+        // Frame 1, the press.
+        let (sx, sy) = scene_from_screen(ox, oy, p0x, p0y);
+        assert_eq!(drag_step(ox, oy, sx, sy, p0x, p0y).4, 0.0);
+        assert_eq!(drag_step(ox, oy, sx, sy, p0x, p0y).5, 0.0);
+
+        // Frame 2, the pointer has moved +20 right and +15 up while the window has not.
+        let (p1x, p1y) = (p0x + 20.0, p0y + 15.0);
+        let (sx1, sy1) = scene_from_screen(ox, oy, p1x, p1y);
+        let (nx, ny, _, _, mx, my) = drag_step(ox, oy, sx1, sy1, p0x, p0y);
+        assert_eq!((mx, my), (20.0, 15.0), "the panel follows the pointer exactly");
+        assert_eq!((nx, ny), (ox + 20.0, oy + 15.0));
+
+        // Frame 3, the window has caught up, so the scene point shrinks back while the pointer
+        // has not moved: the step must be zero rather than rubber-banding the panel.
+        let (sx2, sy2) = scene_from_screen(nx, ny, p1x, p1y);
+        let (_, _, _, _, mx2, my2) = drag_step(nx, ny, sx2, sy2, p1x, p1y);
+        assert_eq!((mx2, my2), (0.0, 0.0));
     }
 
     #[test]
