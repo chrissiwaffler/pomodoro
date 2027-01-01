@@ -101,34 +101,164 @@ pub fn install() {
 /// One watchdog look: has the frame loop moved since the last one?
 fn check() {
     thread_local! {
-        /// (frames seen, looks in a row without progress, looks left before the next revive).
-        static LAST: RefCell<(u64, u64, u64)> = const { RefCell::new((0, 0, 0)) };
+        static LAST: RefCell<Stall> = const { RefCell::new(Stall::new()) };
     }
 
     let now = FRAMES.load(Ordering::Relaxed);
     let stalled = LAST.with(|cell| {
         let mut last = cell.borrow_mut();
-        let (seen, still, cooldown) = *last;
-        // The counter moved: the frame loop is alive and the watchdog is not needed.
-        if now != seen {
-            *last = (now, 0, cooldown.saturating_sub(1));
-            return false;
-        }
-        if cooldown > 0 {
-            *last = (seen, still, cooldown - 1);
-            return false;
-        }
-        let still = still + 1;
-        *last = (seen, still, 0);
-        still * (CHECK_S as u64) >= STALL_S
+        let (revive, next) = look(now, *last);
+        *last = next;
+        revive
     });
 
     if stalled {
-        LAST.with(|cell| {
-            let mut last = cell.borrow_mut();
-            last.1 = 0;
-            last.2 = RETRY_CHECKS;
-        });
         panel::revive();
+    }
+}
+
+/// What the watchdog remembers between looks: the frame count it last saw, how many looks in a
+/// row found it unchanged, and how many looks are left before another revive is allowed.
+#[derive(Copy, Clone, Debug)]
+struct Stall {
+    seen: u64,
+    still: u64,
+    cooldown: u64,
+}
+
+impl Stall {
+    const fn new() -> Self {
+        Stall {
+            seen: 0,
+            still: 0,
+            cooldown: 0,
+        }
+    }
+}
+
+/// One look, as pure arithmetic: `(should revive, next state)`.
+///
+/// A moved counter is the whole point — it means the frame loop is alive, so the watchdog stays
+/// out of the way and any backoff decays. A frozen counter counts looks until the stall is long
+/// enough to act on, then arms the backoff so a link that cannot be rebuilt does not blink the
+/// panel on every look.
+fn look(now: u64, state: Stall) -> (bool, Stall) {
+    let Stall {
+        seen,
+        still,
+        cooldown,
+    } = state;
+
+    if now != seen {
+        return (
+            false,
+            Stall {
+                seen: now,
+                still: 0,
+                cooldown: cooldown.saturating_sub(1),
+            },
+        );
+    }
+    if cooldown > 0 {
+        return (
+            false,
+            Stall {
+                seen,
+                still,
+                cooldown: cooldown - 1,
+            },
+        );
+    }
+
+    let still = still + 1;
+    let stale = still * CHECK_S as u64 >= STALL_S;
+    (
+        stale,
+        Stall {
+            seen,
+            still: if stale { 0 } else { still },
+            cooldown: if stale { RETRY_CHECKS } else { 0 },
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_moving_frame_counter_never_triggers_a_revive() {
+        let mut state = Stall::new();
+        for now in 0..200 {
+            let (revive, next) = look(now, state);
+            assert!(!revive, "a live frame loop must never be revived");
+            state = next;
+        }
+    }
+
+    #[test]
+    fn a_frozen_frame_counter_revives_only_once_the_stall_is_long_enough() {
+        let mut state = Stall::new();
+        // Prime it with a live frame, then freeze the counter.
+        let (_, next) = look(500, state);
+        state = next;
+
+        let mut revives = 0;
+        for look_no in 1..=(STALL_S / CHECK_S as u64) {
+            let (revive, next) = look(500, state);
+            state = next;
+            if look_no * CHECK_S as u64 >= STALL_S {
+                assert!(revive, "the stall is long enough, so it must act");
+                revives += 1;
+            } else {
+                assert!(!revive, "too early: a slow frame is not a dead one");
+            }
+        }
+        assert_eq!(revives, 1);
+    }
+
+    #[test]
+    fn a_revive_that_does_not_help_backs_off_instead_of_blinking() {
+        let mut state = Stall::new();
+        let (_, next) = look(1, state);
+        state = next;
+        // Drive it to the first revive.
+        loop {
+            let (revive, next) = look(1, state);
+            state = next;
+            if revive {
+                break;
+            }
+        }
+        // Still frozen: the next looks must stay quiet while the backoff runs.
+        for _ in 0..RETRY_CHECKS {
+            let (revive, next) = look(1, state);
+            state = next;
+            assert!(!revive, "the backoff must suppress repeated revives");
+        }
+        // And once the backoff is spent, it tries again rather than giving up.
+        let mut revived_again = false;
+        for _ in 0..=(STALL_S / CHECK_S as u64) + 1 {
+            let (revive, next) = look(1, state);
+            state = next;
+            revived_again |= revive;
+        }
+        assert!(revived_again, "a permanent stall must keep being retried");
+    }
+
+    #[test]
+    fn frames_coming_back_clear_the_stall() {
+        let mut state = Stall::new();
+        let (_, next) = look(7, state);
+        state = next;
+        // Nearly stalled, then a frame arrives.
+        for _ in 0..(STALL_S / CHECK_S as u64) - 1 {
+            let (revive, next) = look(7, state);
+            state = next;
+            assert!(!revive);
+        }
+        let (revive, next) = look(8, state);
+        assert!(!revive);
+        assert_eq!(next.still, 0, "progress resets the stall count");
     }
 }
