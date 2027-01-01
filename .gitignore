@@ -1,0 +1,11 @@
+# Build output
+/target
+
+# The ad-hoc signed app bundle is build output, never committed.
+/build
+
+# The memory store lives in the workspace hidden directory: never commit it.
+.dsh-meow/
+
+# macOS
+.DS_Store

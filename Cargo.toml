@@ -1,0 +1,71 @@
+[package]
+name = "pomodoro"
+version = "1.0.0"
+edition = "2021"
+description = "A floating focus timer for the eyes — one native GPU window, no web view, no Electron."
+publish = false
+
+[dependencies]
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["font-kit"] }
+toml = { version = "0.8", features = ["preserve_order"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "=0.3.2", features = [
+    "NSAttributedString",
+    "NSDictionary",
+    "NSGeometry",
+    "NSObject",
+    "NSRange",
+    "NSRunLoop",
+    "NSString",
+    "NSTimer",
+    "NSValue",
+    "NSThread",
+    "NSURL",
+] }
+objc2-app-kit = { version = "0.3.2", features = [
+    "NSAccessibility",
+    "NSApplication",
+    "NSAppearance",
+    "NSAttributedString",
+    "NSButton",
+    "NSColor",
+    "NSEvent",
+    "NSFont",
+    "NSFontDescriptor",
+    "NSGraphics",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSPanel",
+    "NSResponder",
+    "NSRunningApplication",
+    "NSScreen",
+    "NSStatusBar",
+    "NSStatusItem",
+    "NSView",
+    "NSVisualEffectView",
+    "NSWindow",
+    "NSWorkspace",
+] }
+objc2-avf-audio = { version = "0.3.2", features = [
+    "AVAudioEngine",
+    "AVAudioFile",
+    "AVAudioFormat",
+    "AVAudioMixerNode",
+    "AVAudioNode",
+    "AVAudioPlayer",
+    "AVAudioPlayerNode",
+    "AVAudioSession",
+    "AVAudioTime",
+    "AVAudioTypes",
+    "AVAudioUnit",
+    "AVAudioUnitReverb",
+    "AVAudioUnitTimePitch",
+] }
+block2 = "0.6"
+
+[profile.release]
+lto = "thin"
