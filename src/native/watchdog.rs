@@ -25,6 +25,7 @@
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -37,15 +38,24 @@ use super::panel;
 /// and it is the only thing the watchdog needs to tell "drawing" from "dead".
 static FRAMES: AtomicU64 = AtomicU64::new(0);
 
-/// Seconds between watchdog looks. Small enough to notice quickly, large enough to be free.
-const CHECK_S: f64 = 3.0;
+thread_local! {
+    /// When the last frame was drawn, for the on-demand stall probe a click runs.
+    static LAST_BEAT: std::cell::Cell<Instant> = std::cell::Cell::new(Instant::now());
+}
+
+/// How long a gap between frames means "the frame source died" rather than "a slow frame".
+const STALE_MS: u64 = 600;
+
+/// Seconds between watchdog looks. A second is free and notices a stall while the user is still
+/// wondering why the click did nothing.
+const CHECK_S: f64 = 1.0;
 /// How long the frame counter may stand still before the watchdog revives the window. Well past
 /// a slow frame or a modal menu, so a healthy app never sees it.
-const STALL_S: u64 = 6;
+const STALL_S: u64 = 2;
 /// Looks to wait after a revive that did not help. A link that cannot be rebuilt must not blink
 /// the panel on every stall, but it must not be given up on either: once a minute is a fair
 /// reminder that the frame source is still gone, and it costs nothing when the revive works.
-const RETRY_CHECKS: u64 = 20;
+const RETRY_CHECKS: u64 = 60;
 
 thread_local! {
     /// The App Nap exemption. Held for the life of the process: letting it drop would let the
@@ -59,6 +69,24 @@ thread_local! {
 /// Count one drawn frame. Called from the frame loop.
 pub fn beat() {
     FRAMES.fetch_add(1, Ordering::Relaxed);
+    LAST_BEAT.with(|c| c.set(Instant::now()));
+}
+
+/// Has no frame been drawn for long enough that the source has to be dead?
+///
+/// The frame loop beats about sixty times a second, so a third of a second of silence is not a
+/// slow frame — it is a stopped one.
+pub fn stale() -> bool {
+    LAST_BEAT.with(|c| c.get().elapsed() > Duration::from_millis(STALE_MS))
+}
+
+/// A click is the best moment to ask whether the panel is still drawing: if it is not, the state
+/// change the click just made would stay invisible until the next watchdog look. Reviving here
+/// makes the panel answer immediately instead of a second later.
+pub fn nudge_if_stalled() {
+    if stale() {
+        revive_and_log("click");
+    }
 }
 
 /// Ask the system not to nap this process, and start the frame watchdog. Idempotent.
@@ -113,7 +141,32 @@ fn check() {
     });
 
     if stalled {
-        panel::revive();
+        revive_and_log("idle");
+    }
+}
+
+/// Revive the frame source and leave one line behind, because this is the kind of failure that is
+/// invisible after the fact: the app looks healthy, and only the gap in the log shows it happened.
+fn revive_and_log(reason: &str) {
+    panel::revive();
+    let line = format!(
+        "{} revive ({reason}): no frame for over {} ms\n",
+        crate::session::rfc3339_now(),
+        STALE_MS
+    );
+    if let Ok(home) = std::env::var("HOME") {
+        let path = format!("{home}/Library/Logs/Pomodoro.log");
+        if let Some(dir) = std::path::Path::new(&path).parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            use std::io::Write;
+            let _ = f.write_all(line.as_bytes());
+        }
     }
 }
 

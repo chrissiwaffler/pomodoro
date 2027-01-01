@@ -427,6 +427,10 @@ impl Panel {
                             if let Some(chime) = panel.clicked(control) {
                                 crate::sound::play_chime(chime, &panel.state.cfg);
                             }
+                            // A click whose effect never appears looks like a dead app: if the
+                            // frame source stopped, revive it now rather than at the next
+                            // watchdog look.
+                            crate::native::nudge_if_stalled();
                         }
                         cx.notify();
                     })

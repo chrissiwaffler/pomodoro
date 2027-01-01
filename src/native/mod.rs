@@ -90,6 +90,10 @@ pub fn keep_awake() {
 pub fn beat() {
     watchdog::beat()
 }
+#[cfg(target_os = "macos")]
+pub fn nudge_if_stalled() {
+    watchdog::nudge_if_stalled()
+}
 
 // ---------------------------------------------------------------------------
 // Elsewhere: the timer still runs, it just cannot speak to a menu bar.
@@ -128,6 +132,7 @@ mod elsewhere {
     }
     pub fn keep_awake() {}
     pub fn beat() {}
+    pub fn nudge_if_stalled() {}
 }
 
 #[cfg(not(target_os = "macos"))]
