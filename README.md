@@ -1,8 +1,8 @@
 # pomodoro (Rust + GPUI)
 
 A floating focus timer for the eyes, ported from the Blood original (archived) — one native GPU
-window, no web view, no Electron. It counts down a work interval, plays a break animation when
-the interval is over, and keeps a small countdown next to the notch in the menu bar.
+window, no web view, no Electron. It counts down a work interval, keeps counting the overtime up
+once the interval is over, and keeps a small countdown next to the notch in the menu bar.
 
 The point is the 20-foot rule: work for a while, then look into the distance long enough that
 your eyes relax. Defaults are a 30-minute interval and a 5-minute eye break.
@@ -105,8 +105,16 @@ Every finished work interval appends one JSON line to the session log:
   ("BREAK OVER", `BACK TO WORK`). Neither begins the next interval on its own. `land_interval` is
   the single place an interval ends, and it always stops the interval itself: a zero-length
   interval left running would land again every frame and replay the alert. The countdown does not
-  freeze there — `over_ms` keeps counting past zero while parked, so the menu bar can say how
-  long the break or session is already exceeded.
+  freeze there — `over_ms` keeps counting past zero while parked, so both the menu bar and the
+  plate can say how long the break or session is already exceeded.
+- **The number never stops.** While the interval runs the plate shows the countdown, and once it
+  has landed the same slot shows the overtime counting **up** as `+m:ss` (`clock_text`, in the
+  same 60 pt line box and the same face, so nothing moves but the digits). Overtime floors to
+  whole seconds — the debt is what is already gone, so the landing frame reads `+0:00` and
+  `+0:01` waits for a full second — which is also what the menu bar's `-m:ss` shows, so the two
+  readings can never disagree. It replaced the ring pulse that used to fill this slot: the plate
+  is 194 pt tall, and a number you can read plus the pulse do not both fit between the label and
+  the button.
 - **The countdown settles instead of teleporting**: a tap on `PAUSE`/`RESUME` dips the number
   (scale 0.965, ink 0.84) and a new duration arrives slightly small and dim (0.94 / 0.45), both
   decaying over ~0.2 s. Two clocks (`num_press`, `num_swap`) start at 1 in the action and decay in
@@ -116,8 +124,6 @@ Every finished work interval appends one JSON line to the session log:
   rest rather than overriding the setting.
 - **The countdown is a segmented meter**, not a smooth bar: 24 hard blocks, lit ones in the
   phase's white, the rest a dim rail. It reads like a machine gauge.
-- **The break animation** is rectangles snapping outward and fading, plus a fixed centre frame —
-  nothing rotates, nothing glows.
 - **Less padding than a settings sheet**: the plate hugs its content — 4 pt off the top, 6 pt off
   the bottom, 10 pt at the sides — and the campaign row steps aside while a break is owed so the
   panel carries one instruction only.
@@ -162,7 +168,7 @@ Every finished work interval appends one JSON line to the session log:
 ## Check and test
 
 ```sh
-cargo test        # 41 tests: formatting, config, transitions, gestures, click semantics
+cargo test        # 49 tests: formatting, config, transitions, gestures, click semantics
 cargo build       # the finish gate for the binary
 ```
 

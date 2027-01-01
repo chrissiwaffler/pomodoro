@@ -12,9 +12,6 @@ pub const H: f32 = 194.0;
 /// The countdown bar. Shared by the layout and the painter so they cannot drift.
 pub const BAR_W: f32 = 216.0;
 pub const BAR_H: f32 = 10.0;
-/// The break animation box.
-pub const ANIM_W: f32 = 216.0;
-pub const ANIM_H: f32 = 72.0;
 
 /// The resume click is the pause click with a room behind it and a little less pitch. Both
 /// numbers stay small: the pair should read as one control in two moods, not two sounds.
@@ -457,6 +454,21 @@ pub fn clock_secs(s: &State) -> i64 {
     }
 }
 
+/// The big number the plate shows. While an interval runs it is the countdown, `m:ss` rounded
+/// up so the first frame reads as the full length; once the interval has landed and is waiting
+/// on a click it is the overtime, `+m:ss`, counting **up** so the plate never freezes at 0:00
+/// while the menu bar is still counting. Overtime floors to whole seconds — the debt is what is
+/// already gone, so `+0:00` on the landing frame and `+0:01` only after a full second passed —
+/// which also keeps the plate and the menu bar saying the same number.
+pub fn clock_text(s: &State) -> String {
+    if waiting_on_click(s) {
+        let over = s.over_ms / 1000;
+        format!("+{}:{:02}", over / 60, over % 60)
+    } else {
+        mmss(s.left_ms)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -795,5 +807,61 @@ mod tests {
         begin_work(&mut s, 30);
         s.left_ms = 30_000;
         assert_eq!(clock_secs(&s), 30);
+    }
+
+    #[test]
+    fn the_plate_says_how_long_the_interval_is_exceeded_and_counts_it_up() {
+        let mut s = State {
+            cfg: cfg(),
+            ..State::default()
+        };
+        begin_break(&mut s);
+        assert_eq!(clock_text(&s), "5:00"); // still counting down, unchanged
+        land_interval(&mut s);
+        assert_eq!(s.phase, Phase::BreakOver);
+        // The landing frame owes nothing yet, and says so with a plus: the number is overtime
+        // now, and it never reads as a countdown that stopped.
+        assert_eq!(clock_text(&s), "+0:00");
+        // Whole seconds elapsed: a debt clock does not round the first instant up to +0:01.
+        s.over_ms = 999;
+        assert_eq!(clock_text(&s), "+0:00");
+        s.over_ms = 1_000;
+        assert_eq!(clock_text(&s), "+0:01");
+        s.over_ms = 65_000;
+        assert_eq!(clock_text(&s), "+1:05");
+        // Past an hour it keeps counting in minutes; the menu bar does the same, so the two
+        // readings never disagree.
+        s.over_ms = 3_723_000;
+        assert_eq!(clock_text(&s), "+62:03");
+        // A finished work interval parked on its break click counts up the same way.
+        begin_work(&mut s, 30);
+        land_interval(&mut s);
+        assert_eq!(s.phase, Phase::Due);
+        assert_eq!(clock_text(&s), "+0:00");
+        s.over_ms = 12_000;
+        assert_eq!(clock_text(&s), "+0:12");
+        // Starting anything clears the debt and the plate counts down again.
+        begin_work(&mut s, 30);
+        assert_eq!(clock_text(&s), "30:00");
+        s.running = false;
+        s.left_ms = 1_799_500;
+        assert_eq!(clock_text(&s), "30:00"); // a paused interval is not overtime
+    }
+
+    #[test]
+    fn the_plate_and_the_menu_bar_never_disagree_about_overtime() {
+        let mut s = State {
+            cfg: cfg(),
+            ..State::default()
+        };
+        begin_work(&mut s, 30);
+        land_interval(&mut s);
+        for over in [0_u64, 999, 1_000, 59_999, 60_000, 3_599_000, 3_600_000] {
+            s.over_ms = over;
+            // The menu bar shows the same debt as a negative count; the plate shows it as +m:ss.
+            let secs = clock_secs(&s);
+            assert!(secs <= 0);
+            assert_eq!(clock_text(&s), format!("+{}:{:02}", (-secs) / 60, (-secs) % 60));
+        }
     }
 }

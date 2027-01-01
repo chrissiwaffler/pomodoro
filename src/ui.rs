@@ -11,7 +11,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, TextAlign, TextRun, WeakEntity, Window,
 };
 
-use crate::state::{countdown_fx, ink_rgb, mmss, progress, up, Phase, State, ANIM_H, ANIM_W, BAR_H, BAR_W, H, W};
+use crate::state::{clock_text, countdown_fx, ink_rgb, progress, up, Phase, State, BAR_H, BAR_W, H, W};
 
 /// The face the panel is set in. The original's `FACE_MONO` is the system monospaced font, and
 /// the captured window measures 30 pt of advance at 50 pt — 0.6 em, the SF Mono metric — with
@@ -19,7 +19,8 @@ use crate::state::{countdown_fx, ink_rgb, mmss, progress, up, Phase, State, ANIM
 const FACE_MONO: &str = "SF Mono";
 
 /// The clock's own line box, so the settle animation has a fixed slot to scale inside. It is
-/// layout-stable on purpose: nothing under the number may reflow while it animates.
+/// layout-stable on purpose: nothing under the number may reflow while it animates, and the slot
+/// is the same whether the number is counting down or up.
 const CLOCK_H: f32 = 60.0;
 
 /// One actionable control.
@@ -226,24 +227,6 @@ fn quad(window: &mut Window, origin: gpui::Point<gpui::Pixels>, x: f32, y: f32, 
     });
 }
 
-/// A hard rectangle outline, four butt-capped lines. The pulse animation is these, expanding:
-/// no curves, no easing, nothing soft.
-fn box_stroke(
-    window: &mut Window,
-    origin: gpui::Point<gpui::Pixels>,
-    cx: f32,
-    cy: f32,
-    hw: f32,
-    hh: f32,
-    w: f32,
-    color: Hsla,
-) {
-    quad(window, origin, cx - hw, cy - hh - w / 2.0, hw * 2.0, w, color);
-    quad(window, origin, cx - hw, cy + hh - w / 2.0, hw * 2.0, w, color);
-    quad(window, origin, cx - hw - w / 2.0, cy - hh, w, hh * 2.0, color);
-    quad(window, origin, cx + hw - w / 2.0, cy - hh, w, hh * 2.0, color);
-}
-
 /// The countdown as a segmented meter: 24 hard blocks, lit ones in the phase's ink, the rest a
 /// dim rail. Reads like a machine gauge, not a progress bar.
 fn paint_bar(s: &State, window: &mut Window, origin: gpui::Point<gpui::Pixels>) {
@@ -262,33 +245,6 @@ fn paint_bar(s: &State, window: &mut Window, origin: gpui::Point<gpui::Pixels>) 
         let block = if on { grey(phase_grey, 1.0) } else { grey(62, 1.0) };
         quad(window, origin, x0 + 0.5, 0.0, seg - 1.0, BAR_H, block);
     }
-}
-
-/// The animation when the work interval is over: rectangles snapping outward and fading, plus a
-/// fixed centre frame. Nothing rotates, nothing glows.
-fn paint_rings(s: &State, window: &mut Window, origin: gpui::Point<gpui::Pixels>) {
-    let (cr, cg, cb) = ink_rgb(s);
-    let g = ((cr as u16 + cg as u16 + cb as u16) / 3) as u8;
-    let cx = ANIM_W * 0.5;
-    let cy = ANIM_H * 0.5;
-    for i in 0..3 {
-        let phase = s.t * 0.55 + i as f32 * 0.3333;
-        let u = phase.rem_euclid(1.0);
-        let hw = 8.0 + u * (ANIM_W * 0.5 - 12.0);
-        let hh = 6.0 + u * (ANIM_H * 0.5 - 10.0);
-        let alpha = (1.0 - u) * (1.0 - u) * 0.85;
-        box_stroke(
-            window,
-            origin,
-            cx,
-            cy,
-            hw,
-            hh,
-            1.0 + 2.0 * (1.0 - u),
-            grey(g, alpha * s.presence),
-        );
-    }
-    box_stroke(window, origin, cx, cy, 9.0, 7.0, 2.0, grey(g, 0.8 * s.presence));
 }
 
 /// The one text run every label uses: the panel's face, no decoration.
@@ -480,7 +436,9 @@ impl Render for Panel {
         let clock = canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
-                let text: SharedString = mmss(clock_s.left_ms).into();
+                // One number in one slot, whatever it is saying: the countdown while the
+                // interval runs, the overtime counting up once it has landed.
+                let text: SharedString = clock_text(&clock_s).into();
                 let (scale, ink) = countdown_fx(clock_s.num_press, clock_s.num_swap, clock_s.motion);
                 let color = grey(246, ink * clock_s.presence);
                 let size = 50.0 * scale;
@@ -526,19 +484,14 @@ impl Render for Panel {
         .w(px(BAR_W))
         .h(px(BAR_H));
 
-        let rings_s = s.clone();
-        let rings = canvas(
-            |_, _, _| (),
-            move |bounds, _, window, _| paint_rings(&rings_s, window, bounds.origin),
-        )
-        .w(px(ANIM_W))
-        .h(px(ANIM_H));
-
         let mut body: Vec<AnyElement> = Vec::new();
         match s.phase {
             Phase::Due => {
                 body.push(self.label_row("TIME FOR YOUR EYES", pal.ink_mid).into_any_element());
-                body.push(rings.into_any_element());
+                // The interval is over, so the clock stops counting down and starts counting
+                // what the overtime is costing: the plate keeps moving instead of freezing at
+                // 0:00 while the menu bar counts on.
+                body.push(clock.into_any_element());
                 body.push(self.micro("LOOK 20 FT AWAY".to_string(), pal.ink_lo).into_any_element());
                 body.push(
                     self.button(
@@ -553,7 +506,7 @@ impl Render for Panel {
             }
             Phase::BreakOver => {
                 body.push(self.label_row("BREAK OVER", pal.ink_mid).into_any_element());
-                body.push(rings.into_any_element());
+                body.push(clock.into_any_element());
                 body.push(self.micro("READY WHEN YOU ARE".to_string(), pal.ink_lo).into_any_element());
                 body.push(
                     self.button(Control::EndBreak, "BACK TO WORK".to_string(), ButtonKind::Solid, &pal, cx)
