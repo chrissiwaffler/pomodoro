@@ -290,6 +290,9 @@ fn poll_menu(panel: &mut Panel, cx: &mut Context<Panel>) {
         native::ACTION_RESET => Some(Control::Reset),
         native::ACTION_QUIT => {
             panel.quit = true;
+            // The flag alone never exits: ask the platform to quit now, or the
+            // menu bar's Quit item would appear to do nothing.
+            cx.quit();
             None
         }
         _ => None,
