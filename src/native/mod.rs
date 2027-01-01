@@ -12,6 +12,8 @@ mod panel;
 mod status;
 #[cfg(target_os = "macos")]
 mod system;
+#[cfg(target_os = "macos")]
+mod watchdog;
 
 /// The menu bar's pending click, cleared by the read.
 pub const ACTION_NONE: i32 = 0;
@@ -80,6 +82,14 @@ pub fn mouse_pressed() -> bool {
 pub fn reduce_motion() -> bool {
     system::reduce_motion()
 }
+#[cfg(target_os = "macos")]
+pub fn keep_awake() {
+    watchdog::install()
+}
+#[cfg(target_os = "macos")]
+pub fn beat() {
+    watchdog::beat()
+}
 
 // ---------------------------------------------------------------------------
 // Elsewhere: the timer still runs, it just cannot speak to a menu bar.
@@ -116,6 +126,8 @@ mod elsewhere {
     pub fn reduce_motion() -> bool {
         false
     }
+    pub fn keep_awake() {}
+    pub fn beat() {}
 }
 
 #[cfg(not(target_os = "macos"))]

@@ -266,3 +266,20 @@ pub fn show() {
         p.displayIfNeeded();
     });
 }
+
+/// Force AppKit to re-evaluate this window's occlusion state, which is what makes the platform
+/// layer rebuild a display link that was bound to a display which has since slept or been
+/// disconnected.
+///
+/// Ordering out and back in is the only lever an app has here: the link is rebuilt in
+/// `windowDidChangeOcclusionState:`, and AppKit posts that when visibility changes. It never
+/// activates anything — `orderFrontRegardless` is the same call the panel boots with — and it is
+/// only ever reached by the watchdog after several seconds without a frame, so a healthy panel
+/// never flickers.
+pub fn revive() {
+    with(|p| {
+        p.orderOut(None);
+        p.orderFrontRegardless();
+        p.displayIfNeeded();
+    });
+}

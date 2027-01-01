@@ -82,6 +82,10 @@ pub fn tick(panel: &mut Panel, cx: &mut Context<Panel>) {
         native::polish();
         native::place_top_right();
         native::show();
+        // A non-activating panel is exactly what App Nap throttles, and the countdown, the
+        // hover sample and the menu polling all ride the frame loop. Keep the process awake
+        // and give the frame source a watchdog.
+        native::keep_awake();
         // The work area the drag snaps to, captured once: the window handle is then only read
         // for the live origin.
         if let Some((x, y, w, h)) = native::primary_visible() {
@@ -91,6 +95,9 @@ pub fn tick(panel: &mut Panel, cx: &mut Context<Panel>) {
             panel.state.area_h = h;
         }
     }
+
+    // One beat per frame: the watchdog's only evidence that the frame source is alive.
+    native::beat();
 
     let facts = Facts {
         pointer: native::mouse_location(),
